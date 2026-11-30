@@ -37,6 +37,7 @@ export default async function handler(req, res) {
       recursos,
       flashcards,
       preguntas_orales,
+      mapa,
     } = req.body || {};
 
     const doc = {
@@ -47,6 +48,7 @@ export default async function handler(req, res) {
       recursos: Array.isArray(recursos) ? recursos : [],
       flashcards: Array.isArray(flashcards) ? flashcards : [],
       preguntas_orales: Array.isArray(preguntas_orales) ? preguntas_orales : [],
+      mapa: mapa && typeof mapa === "object" ? mapa : null,
       fecha: new Date().toLocaleString("es-CL"),
       createdAt: new Date(),
     };
