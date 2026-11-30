@@ -12,6 +12,243 @@ const materias = [
   "Derecho Administrativo",
 ];
 
+// ===== Mapa conceptual: diseño en árbol + dibujo SVG =====
+const MAPA_NODE_W = 190;
+const MAPA_GAP_X = 120;
+const MAPA_ROW_H = 80;
+const MAPA_PAD = 24;
+const MAPA_LINE_H = 15;
+
+function partirTexto(texto, maxChars, maxLineas) {
+  const palabras = String(texto || "").split(/\s+/).filter(Boolean);
+  const lineas = [];
+  let actual = "";
+
+  palabras.forEach((palabra) => {
+    const p = palabra.length > maxChars ? palabra.slice(0, maxChars - 1) + "…" : palabra;
+    if (actual && (actual + " " + p).length > maxChars) {
+      lineas.push(actual);
+      actual = p;
+    } else {
+      actual = actual ? actual + " " + p : p;
+    }
+  });
+  if (actual) lineas.push(actual);
+
+  if (lineas.length > maxLineas) {
+    const recortadas = lineas.slice(0, maxLineas);
+    const ultima = recortadas[maxLineas - 1];
+    recortadas[maxLineas - 1] =
+      (ultima.length >= maxChars ? ultima.slice(0, maxChars - 1) : ultima) + "…";
+    return recortadas;
+  }
+  return lineas;
+}
+
+function calcularLayoutMapa(nodosEntrada) {
+  const nodos = (Array.isArray(nodosEntrada) ? nodosEntrada : []).filter(
+    (n) => n && n.id && n.texto
+  );
+  if (!nodos.length) return null;
+
+  const porId = new Map(nodos.map((n) => [n.id, n]));
+  const raiz = nodos.find((n) => !n.padre || !porId.has(n.padre)) || nodos[0];
+
+  const hijos = new Map();
+  nodos.forEach((n) => {
+    if (n.id === raiz.id) return;
+    const padreId =
+      n.padre && porId.has(n.padre) && n.padre !== n.id ? n.padre : raiz.id;
+    if (!hijos.has(padreId)) hijos.set(padreId, []);
+    hijos.get(padreId).push(n);
+  });
+
+  const visitados = new Set();
+  const posiciones = [];
+  const aristas = [];
+  let fila = 0;
+  let maxProf = 0;
+
+  function colocar(nodo, prof) {
+    visitados.add(nodo.id);
+    maxProf = Math.max(maxProf, prof);
+
+    const pos = {
+      nodo,
+      prof,
+      fila: 0,
+      lineas: partirTexto(nodo.texto, 24, 3),
+    };
+    posiciones.push(pos);
+
+    const hijosPos = [];
+    (hijos.get(nodo.id) || []).forEach((h) => {
+      if (visitados.has(h.id)) return;
+      const p = colocar(h, prof + 1);
+      aristas.push({ desde: pos, hasta: p, etiqueta: h.relacion || "" });
+      hijosPos.push(p);
+    });
+
+    if (!hijosPos.length) {
+      pos.fila = fila;
+      fila += 1;
+    } else {
+      pos.fila = (hijosPos[0].fila + hijosPos[hijosPos.length - 1].fila) / 2;
+    }
+    return pos;
+  }
+
+  colocar(raiz, 0);
+
+  const ancho =
+    MAPA_PAD * 2 + (maxProf + 1) * MAPA_NODE_W + maxProf * MAPA_GAP_X;
+  const alto = MAPA_PAD * 2 + fila * MAPA_ROW_H;
+
+  return { posiciones, aristas, ancho, alto };
+}
+
+const MAPA_COLORES = [
+  { fill: "#6e2631", stroke: "#4a1a22", text: "#ffffff" },
+  { fill: "#f0c5cc", stroke: "#d8aeb4", text: "#30191b" },
+  { fill: "#f6e7c8", stroke: "#cda86a", text: "#3b2a12" },
+  { fill: "#ffffff", stroke: "#e4d4d7", text: "#251c16" },
+];
+
+function MapaSVG({ nodos, zoom, esClicable, onNodoClick }) {
+  const layout = useMemo(() => calcularLayoutMapa(nodos), [nodos]);
+
+  if (!layout) {
+    return <p className="muted">Este mapa no tiene contenido.</p>;
+  }
+
+  const { posiciones, aristas, ancho, alto } = layout;
+  const centroY = (p) => MAPA_PAD + p.fila * MAPA_ROW_H + MAPA_ROW_H / 2;
+  const xIzq = (p) => MAPA_PAD + p.prof * (MAPA_NODE_W + MAPA_GAP_X);
+
+  return (
+    <div className="mapaScroll">
+      <svg
+        width={ancho * zoom}
+        height={alto * zoom}
+        viewBox={`0 0 ${ancho} ${alto}`}
+        role="img"
+        aria-label="Mapa conceptual"
+      >
+        {aristas.map((a, idx) => {
+          const x1 = xIzq(a.desde) + MAPA_NODE_W;
+          const y1 = centroY(a.desde);
+          const x2 = xIzq(a.hasta);
+          const y2 = centroY(a.hasta);
+          const xm = (x1 + x2) / 2;
+          const etiqueta =
+            a.etiqueta.length > 20 ? a.etiqueta.slice(0, 19) + "…" : a.etiqueta;
+
+          return (
+            <g key={"e" + idx}>
+              <path
+                d={`M${x1},${y1} C${xm},${y1} ${xm},${y2} ${x2},${y2}`}
+                fill="none"
+                stroke="#b99aa0"
+                strokeWidth="1.6"
+              />
+              {etiqueta && (
+                <>
+                  <text
+                    x={xm}
+                    y={(y1 + y2) / 2 + 4}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontStyle="italic"
+                    fill="#ffffff"
+                    stroke="#ffffff"
+                    strokeWidth="5"
+                    strokeLinejoin="round"
+                    fontFamily="Inter, Arial, sans-serif"
+                  >
+                    {etiqueta}
+                  </text>
+                  <text
+                    x={xm}
+                    y={(y1 + y2) / 2 + 4}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontStyle="italic"
+                    fill="#8b5b64"
+                    fontFamily="Inter, Arial, sans-serif"
+                  >
+                    {etiqueta}
+                  </text>
+                </>
+              )}
+            </g>
+          );
+        })}
+
+        {posiciones.map((p) => {
+          const color = MAPA_COLORES[Math.min(p.prof, MAPA_COLORES.length - 1)];
+          const h = 22 + p.lineas.length * MAPA_LINE_H;
+          const x = xIzq(p);
+          const y = centroY(p) - h / 2;
+          const clicable = esClicable ? esClicable(p.nodo) : false;
+          const inicioTexto =
+            (h - p.lineas.length * MAPA_LINE_H) / 2 + MAPA_LINE_H * 0.78;
+
+          return (
+            <g
+              key={p.nodo.id}
+              transform={`translate(${x}, ${y})`}
+              style={{ cursor: clicable ? "pointer" : "default" }}
+              onClick={clicable ? () => onNodoClick(p.nodo) : undefined}
+            >
+              <title>{p.nodo.texto}</title>
+              <rect
+                width={MAPA_NODE_W}
+                height={h}
+                rx="12"
+                fill={color.fill}
+                stroke={clicable ? "#cda86a" : color.stroke}
+                strokeWidth={clicable ? 2.5 : 1.5}
+              />
+              <text
+                textAnchor="middle"
+                fontSize="13"
+                fontWeight={p.prof === 0 ? 700 : 500}
+                fill={color.text}
+                fontFamily="Inter, Arial, sans-serif"
+              >
+                {p.lineas.map((linea, i) => (
+                  <tspan
+                    key={i}
+                    x={MAPA_NODE_W / 2}
+                    y={inicioTexto + i * MAPA_LINE_H}
+                  >
+                    {linea}
+                  </tspan>
+                ))}
+              </text>
+              {clicable && (
+                <g>
+                  <circle cx={MAPA_NODE_W - 4} cy={4} r="9" fill="#cda86a" />
+                  <text
+                    x={MAPA_NODE_W - 4}
+                    y={8}
+                    textAnchor="middle"
+                    fontSize="13"
+                    fontWeight="700"
+                    fill="#30191b"
+                  >
+                    +
+                  </text>
+                </g>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 export default function Home() {
   const { data: session, status } = useSession();
   const [materia, setMateria] = useState("Derecho Civil");
@@ -40,6 +277,9 @@ const [vozNoSoportada, setVozNoSoportada] = useState(false);
 const [evaluandoOral, setEvaluandoOral] = useState(false);
 const [informeOral, setInformeOral] = useState(null);
 const [mostrarVideoIntro, setMostrarVideoIntro] = useState(false);
+const [mapa, setMapa] = useState(null);
+const [mapaVista, setMapaVista] = useState("general");
+const [zoomMapa, setZoomMapa] = useState(1);
 const recognitionRef = useRef(null);
 const textoFinalRef = useRef("");
   useEffect(() => {
@@ -172,6 +412,73 @@ try {
     setI((v) => v + 1);
   }
 
+  async function generarMapa() {
+    setError("");
+    setLoading(true);
+    setMapa(null);
+    setMapaVista("general");
+    setZoomMapa(1);
+
+    try {
+      if (!archivo && apunte.trim().length < 200) {
+        throw new Error("Sube un PDF/Word/TXT o pega al menos 200 caracteres.");
+      }
+
+      const formData = new FormData();
+      formData.append("materia", materia);
+      formData.append("titulo", titulo);
+      formData.append("apunte", apunte);
+
+      if (archivo) {
+        formData.append("archivo", archivo);
+      }
+
+      const res = await fetch("/api/mapa-conceptual", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || "No se pudo generar el mapa conceptual.");
+      }
+
+      setMapa(data.mapa);
+
+      try {
+        const resGuardar = await fetch("/api/documentos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            materia,
+            titulo: titulo || archivo?.name || "Documento sin título",
+            archivo: archivo?.name || null,
+            mapa: data.mapa,
+          }),
+        });
+
+        const nuevo = await resGuardar.json();
+
+        if (resGuardar.ok) {
+          setSaved((prev) => [nuevo, ...prev]);
+        }
+      } catch (e) {
+        // si falla el guardado, el mapa igual queda visible en esta sesión
+      }
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function abrirTemaDelMapa(nodo) {
+    if (Number.isInteger(nodo.tema) && mapa?.temas?.[nodo.tema]) {
+      setMapaVista(nodo.tema);
+    }
+  }
+
   function cargarGuardado(item) {
     setMateria(item.materia);
     setTitulo(item.titulo);
@@ -186,6 +493,9 @@ try {
     setRespuestasOrales([]);
     setTranscripcionActual("");
     setInformeOral(null);
+    setMapa(item.mapa || null);
+    setMapaVista("general");
+    setZoomMapa(1);
     window.scrollTo(0, 0);
   }
 async function eliminarGuardado(id) {
@@ -208,6 +518,8 @@ async function eliminarGuardado(id) {
     setI(0);
     setSel("");
     setShow(false);
+    setMapa(null);
+    setMapaVista("general");
     setPreguntasOrales([]);
     setExamenIniciado(false);
     setPreguntaActual(0);
@@ -320,6 +632,16 @@ async function eliminarGuardado(id) {
     setMostrarVideoIntro(false);
   }
 
+  const itemsBiblioteca = saved.filter((item) =>
+    vista === "flashcards"
+      ? item.flashcards?.length > 0
+      : vista === "quiz"
+      ? item.recursos?.length > 0
+      : vista === "mapas"
+      ? !!item.mapa?.mapa_general?.nodos?.length
+      : false
+  );
+
   if (status === "loading") {
     return (
       <main className="wrap">
@@ -369,6 +691,8 @@ async function eliminarGuardado(id) {
             ? "📚 Grado Master | Flashcards"
             : vista === "quiz"
             ? "📝 Grado Master | Quiz"
+            : vista === "mapas"
+            ? "🗺️ Grado Master | Mapas Conceptuales"
             : "👨‍🏫 Grado Master | Profesor Exigente"}
         </h1>
 
@@ -377,6 +701,8 @@ async function eliminarGuardado(id) {
             ? "Memoriza el contenido de tus apuntes mediante flashcards."
             : vista === "quiz"
             ? "Evalúa tus conocimientos con preguntas de alternativa."
+            : vista === "mapas"
+            ? "Visualiza cómo se conectan los conceptos de tus apuntes."
             : "Simula un examen oral de grado con IA."}
         </p>
 
@@ -388,6 +714,8 @@ async function eliminarGuardado(id) {
             ? "pill flashcards"
             : vista === "quiz"
             ? "pill pillQuiz"
+            : vista === "mapas"
+            ? "pill pillMapas"
             : "pill profesor"
         }
       >
@@ -395,6 +723,8 @@ async function eliminarGuardado(id) {
           ? "📚 Flashcards"
           : vista === "quiz"
           ? "📝 Quiz"
+          : vista === "mapas"
+          ? "🗺️ Mapas Conceptuales"
           : "👨‍🏫 Profesor Exigente"}
       </div>
 
@@ -412,6 +742,13 @@ async function eliminarGuardado(id) {
   onClick={() => setVista("quiz")}
 >
     📝 Quiz
+  </button>
+
+  <button
+  className={vista === "mapas" ? "activeTab" : ""}
+  onClick={() => setVista("mapas")}
+>
+    🗺️ Mapas Conceptuales
   </button>
 
   <button
@@ -480,11 +817,15 @@ async function eliminarGuardado(id) {
   </section>
 )}
 
-         {(vista === "flashcards" || vista === "quiz") && (
+         {(vista === "flashcards" || vista === "quiz" || vista === "mapas") && (
   <div className="grid">
     <div className="card">
       <h3>
-        {vista === "flashcards" ? "📚 Generar Flashcards" : "📝 Generar Quiz"}
+        {vista === "flashcards"
+          ? "📚 Generar Flashcards"
+          : vista === "quiz"
+          ? "📝 Generar Quiz"
+          : "🗺️ Generar Mapa Conceptual"}
       </h3>
 
       <label>Materia</label>
@@ -505,7 +846,9 @@ async function eliminarGuardado(id) {
       <label>
         {vista === "flashcards"
           ? "Documento para generar flashcards"
-          : "Documento para generar el quiz"}
+          : vista === "quiz"
+          ? "Documento para generar el quiz"
+          : "Documento para generar el mapa conceptual"}
       </label>
 
       <div className="uploadBox">
@@ -536,12 +879,18 @@ async function eliminarGuardado(id) {
       {error && <p className="error">{error}</p>}
 
       <div className="actions">
-        <button className="primary" onClick={generar} disabled={loading}>
+        <button
+          className="primary"
+          onClick={vista === "mapas" ? generarMapa : generar}
+          disabled={loading}
+        >
           {loading
             ? "Creando..."
             : vista === "flashcards"
             ? "🃏 Crear Flashcards"
-            : "📝 Crear Quiz"}
+            : vista === "quiz"
+            ? "📝 Crear Quiz"
+            : "🗺️ Crear Mapa Conceptual"}
         </button>
         <button className="secondary" onClick={limpiar}>
           Limpiar
@@ -551,48 +900,108 @@ async function eliminarGuardado(id) {
 
     <div className="card libraryCard">
       <h3>
-        {vista === "flashcards" ? "📚 Biblioteca Flashcards" : "📝 Biblioteca Quiz"}
+        {vista === "flashcards"
+          ? "📚 Biblioteca Flashcards"
+          : vista === "quiz"
+          ? "📝 Biblioteca Quiz"
+          : "🗺️ Biblioteca Mapas"}
       </h3>
 
-      {saved.filter((item) =>
-        vista === "flashcards"
-          ? item.flashcards?.length > 0
-          : item.recursos?.length > 0
-      ).length === 0 ? (
+      {itemsBiblioteca.length === 0 ? (
         <p className="muted">Aún no tienes nada guardado aquí.</p>
       ) : (
-        saved
-          .filter((item) =>
-            vista === "flashcards"
-              ? item.flashcards?.length > 0
-              : item.recursos?.length > 0
-          )
-          .map((item) => (
-            <div key={item.id} className="saved">
-              <div
-                style={{ cursor: "pointer" }}
-                onClick={() => cargarGuardado(item)}
-              >
-                <b>{item.titulo}</b>
-                <span>
-                  {vista === "flashcards"
-                    ? `${item.flashcards?.length || 0} flashcards`
-                    : `${item.recursos?.length || 0} preguntas`}
-                </span>
-              </div>
-
-              <button
-                className="secondary"
-                style={{ marginTop: "10px" }}
-                onClick={() => eliminarGuardado(item.id)}
-              >
-                🗑 Eliminar
-              </button>
+        itemsBiblioteca.map((item) => (
+          <div key={item.id} className="saved">
+            <div
+              style={{ cursor: "pointer" }}
+              onClick={() => cargarGuardado(item)}
+            >
+              <b>{item.titulo}</b>
+              <span>
+                {vista === "flashcards"
+                  ? `${item.flashcards?.length || 0} flashcards`
+                  : vista === "quiz"
+                  ? `${item.recursos?.length || 0} preguntas`
+                  : `${item.mapa?.temas?.length || 0} temas`}
+              </span>
             </div>
-          ))
+
+            <button
+              className="secondary"
+              style={{ marginTop: "10px" }}
+              onClick={() => eliminarGuardado(item.id)}
+            >
+              🗑 Eliminar
+            </button>
+          </div>
+        ))
       )}
     </div>
   </div>
+)}
+{vista === "mapas" && mapa && (
+  <section className="card mapaCard">
+    <h2>{mapa.titulo || titulo || "Mapa conceptual"}</h2>
+
+    <div className="mapaChips">
+      <button
+        className={mapaVista === "general" ? "chip chipActive" : "chip"}
+        onClick={() => setMapaVista("general")}
+      >
+        🗺️ Mapa general
+      </button>
+
+      {(mapa.temas || []).map((t, idx) => (
+        <button
+          key={idx}
+          className={mapaVista === idx ? "chip chipActive" : "chip"}
+          onClick={() => setMapaVista(idx)}
+        >
+          {t.titulo}
+        </button>
+      ))}
+    </div>
+
+    <div className="mapaToolbar">
+      <button
+        className="secondary"
+        onClick={() => setZoomMapa((z) => Math.max(0.4, +(z - 0.2).toFixed(1)))}
+      >
+        −
+      </button>
+      <span>{Math.round(zoomMapa * 100)}%</span>
+      <button
+        className="secondary"
+        onClick={() => setZoomMapa((z) => Math.min(2, +(z + 0.2).toFixed(1)))}
+      >
+        +
+      </button>
+      <button className="secondary" onClick={() => setZoomMapa(1)}>
+        Restablecer
+      </button>
+    </div>
+
+    <MapaSVG
+      nodos={
+        mapaVista === "general"
+          ? mapa.mapa_general?.nodos
+          : mapa.temas?.[mapaVista]?.nodos
+      }
+      zoom={zoomMapa}
+      esClicable={(n) =>
+        mapaVista === "general" &&
+        Number.isInteger(n.tema) &&
+        !!mapa.temas?.[n.tema]
+      }
+      onNodoClick={abrirTemaDelMapa}
+    />
+
+    <p className="hint">
+      {mapaVista === "general"
+        ? "Haz clic en un tema con el botón + para abrir su mapa detallado."
+        : "Estás viendo el mapa detallado de este tema. Vuelve con “Mapa general”."}
+    </p>
+  </section>
 )}
   {vista === "flashcards" && flashcards.length > 0 && (
   <section className="card">
