@@ -389,3 +389,61 @@
   color:#6e2631;
   font-weight:700;
 }
+
+.tabs{
+  flex-wrap:wrap;
+}
+.pillMapas{
+  background:#7c3aed;
+  color:white;
+}
+.mapaCard{
+  margin-top:22px;
+}
+.mapaChips{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  margin:12px 0 14px;
+}
+.chip{
+  background:#fff8f7;
+  color:#6e2631;
+  border:1.5px solid #eadfe0;
+  border-radius:999px;
+  padding:8px 14px;
+  font-weight:700;
+  font-size:13px;
+  cursor:pointer;
+}
+.chip:hover{
+  border-color:#cda86a;
+}
+.chipActive{
+  background:#6e2631;
+  color:white;
+  border-color:#6e2631;
+}
+.mapaToolbar{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-bottom:12px;
+  font-weight:800;
+  color:#8b5b64;
+  font-size:13px;
+}
+.mapaToolbar .secondary{
+  padding:6px 14px;
+  border-radius:12px;
+}
+.mapaScroll{
+  overflow:auto;
+  max-height:70vh;
+  background:#fff;
+  border:1px solid #eadfe0;
+  border-radius:16px;
+}
+.mapaScroll svg{
+  display:block;
+}
