@@ -438,7 +438,16 @@ try {
         body: formData,
       });
 
-      const data = await res.json();
+      const textoRespuesta = await res.text();
+      let data;
+
+      try {
+        data = JSON.parse(textoRespuesta);
+      } catch (e) {
+        throw new Error(
+          "El mapa tardó demasiado en generarse o el servidor falló. Intenta de nuevo, o prueba con un documento más corto."
+        );
+      }
 
       if (!res.ok) {
         throw new Error(data.error || "No se pudo generar el mapa conceptual.");
