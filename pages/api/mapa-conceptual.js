@@ -5,7 +5,7 @@ import mammoth from "mammoth";
 
 export const config = {
   api: { bodyParser: false },
-  maxDuration: 60,
+  maxDuration: 120,
 };
 
 export default async function handler(req, res) {
@@ -46,6 +46,7 @@ export default async function handler(req, res) {
       generationConfig: {
         responseMimeType: "application/json",
         temperature: 0.1,
+        thinkingConfig: { thinkingBudget: 0 },
       },
     });
 
@@ -60,14 +61,14 @@ Debes entregar:
 
 1) "mapa_general": una vista panorámica de TODO el documento.
    - Una sola raíz: el concepto central del documento.
-   - Entre 4 y 8 temas principales como hijos directos de la raíz.
-   - Opcionalmente, 1 a 3 subconceptos clave bajo cada tema principal.
-   - Máximo 40 nodos en total.
+   - Entre 4 y 6 temas principales como hijos directos de la raíz.
+   - Opcionalmente, 1 o 2 subconceptos clave bajo cada tema principal.
+   - Máximo 25 nodos en total.
 
 2) "temas": un mapa detallado por CADA tema principal del mapa general,
    en el mismo orden.
    - La raíz de cada mapa detallado es ese tema.
-   - Hasta 4 niveles de profundidad, entre 10 y 30 nodos.
+   - Hasta 3 niveles de profundidad bajo la raíz, entre 8 y 20 nodos.
    - Cubre todo lo que el documento dice sobre ese tema: definiciones,
      requisitos, clasificaciones, diferencias, efectos, excepciones,
      principios y artículos mencionados.
@@ -109,7 +110,15 @@ ${apunte.slice(0, 80000)}
 `;
 
     const result = await model.generateContent(prompt);
-    const data = JSON.parse(result.response.text());
+
+    let data;
+    try {
+      data = JSON.parse(result.response.text());
+    } catch (e) {
+      throw new Error(
+        "Gemini devolvió una respuesta incompleta. Intenta de nuevo."
+      );
+    }
 
     const mapa = normalizarMapa(data, titulo);
 
