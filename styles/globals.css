@@ -447,3 +447,12 @@
 .mapaScroll svg{
   display:block;
 }
+
+.mapaToolbar{
+  flex-wrap:wrap;
+}
+.descargaBtn{
+  padding:10px 16px;
+  border-radius:12px;
+  font-size:13px;
+}
