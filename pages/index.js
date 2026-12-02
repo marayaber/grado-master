@@ -249,6 +249,220 @@ function MapaSVG({ nodos, zoom, esClicable, onNodoClick }) {
   );
 }
 
+// ===== Mapa conceptual: exportar a imagen (PNG) y PDF =====
+function escXml(texto) {
+  return String(texto)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function construirSvgMapa(nodos, titulo) {
+  const layout = calcularLayoutMapa(nodos);
+  if (!layout) return null;
+
+  const { posiciones, aristas, ancho: anchoMapa, alto: altoMapa } = layout;
+  const ancho = Math.max(anchoMapa, 760);
+  const top = titulo ? 60 : 0;
+  const alto = altoMapa + top;
+  const fuente = "Arial, Helvetica, sans-serif";
+
+  const centroY = (p) => MAPA_PAD + p.fila * MAPA_ROW_H + MAPA_ROW_H / 2;
+  const xIzq = (p) => MAPA_PAD + p.prof * (MAPA_NODE_W + MAPA_GAP_X);
+
+  const partes = [];
+
+  aristas.forEach((a) => {
+    const x1 = xIzq(a.desde) + MAPA_NODE_W;
+    const y1 = centroY(a.desde);
+    const x2 = xIzq(a.hasta);
+    const y2 = centroY(a.hasta);
+    const xm = (x1 + x2) / 2;
+    const etiqueta =
+      a.etiqueta.length > 20 ? a.etiqueta.slice(0, 19) + "…" : a.etiqueta;
+
+    partes.push(
+      `<path d="M${x1},${y1} C${xm},${y1} ${xm},${y2} ${x2},${y2}" fill="none" stroke="#b99aa0" stroke-width="1.6"/>`
+    );
+    if (etiqueta) {
+      const ty = (y1 + y2) / 2 + 4;
+      partes.push(
+        `<text x="${xm}" y="${ty}" text-anchor="middle" font-size="11" font-style="italic" fill="#ffffff" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" font-family="${fuente}">${escXml(etiqueta)}</text>`
+      );
+      partes.push(
+        `<text x="${xm}" y="${ty}" text-anchor="middle" font-size="11" font-style="italic" fill="#8b5b64" font-family="${fuente}">${escXml(etiqueta)}</text>`
+      );
+    }
+  });
+
+  posiciones.forEach((p) => {
+    const color = MAPA_COLORES[Math.min(p.prof, MAPA_COLORES.length - 1)];
+    const h = 22 + p.lineas.length * MAPA_LINE_H;
+    const x = xIzq(p);
+    const y = centroY(p) - h / 2;
+    const inicio = (h - p.lineas.length * MAPA_LINE_H) / 2 + MAPA_LINE_H * 0.78;
+
+    const tspans = p.lineas
+      .map(
+        (linea, i) =>
+          `<tspan x="${MAPA_NODE_W / 2}" y="${inicio + i * MAPA_LINE_H}">${escXml(linea)}</tspan>`
+      )
+      .join("");
+
+    partes.push(
+      `<g transform="translate(${x} ${y})">` +
+        `<rect width="${MAPA_NODE_W}" height="${h}" rx="12" fill="${color.fill}" stroke="${color.stroke}" stroke-width="1.5"/>` +
+        `<text text-anchor="middle" font-size="13" font-weight="${p.prof === 0 ? 700 : 500}" fill="${color.text}" font-family="${fuente}">${tspans}</text>` +
+        `</g>`
+    );
+  });
+
+  const tituloCorto =
+    titulo && titulo.length > 70 ? titulo.slice(0, 69) + "…" : titulo;
+
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${ancho}" height="${alto}" viewBox="0 0 ${ancho} ${alto}">` +
+    `<rect width="${ancho}" height="${alto}" fill="#ffffff"/>` +
+    (tituloCorto
+      ? `<text x="24" y="38" font-size="20" font-weight="700" fill="#6e2631" font-family="Georgia, serif">${escXml(tituloCorto)}</text>`
+      : "") +
+    `<g transform="translate(0 ${top})">${partes.join("")}</g>` +
+    `</svg>`;
+
+  return { svg, ancho, alto };
+}
+
+function svgACanvas(dibujo, escalaDeseada) {
+  const { svg, ancho, alto } = dibujo;
+  const maxPixeles = 12000000;
+  const escala = Math.max(
+    0.4,
+    Math.min(escalaDeseada, Math.sqrt(maxPixeles / (ancho * alto)))
+  );
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(ancho * escala);
+      canvas.height = Math.round(alto * escala);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve({ canvas, ancho, alto });
+    };
+    img.onerror = () =>
+      reject(new Error("No se pudo preparar la imagen del mapa."));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  });
+}
+
+function canvasABlob(canvas, tipo, calidad) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) =>
+        blob ? resolve(blob) : reject(new Error("No se pudo crear el archivo.")),
+      tipo,
+      calidad
+    );
+  });
+}
+
+function descargarBlob(blob, nombre) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombre;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function nombreArchivoSeguro(texto) {
+  return (
+    String(texto || "mapa")
+      .replace(/[\\/:*?"<>|]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80) || "mapa"
+  );
+}
+
+// PDF mínimo: una imagen JPEG por página (sin librerías externas)
+function crearPdfDesdeJpegs(paginas) {
+  const enc = new TextEncoder();
+  const trozos = [];
+  const offsets = [];
+  let largo = 0;
+
+  const agregar = (dato) => {
+    const bytes = typeof dato === "string" ? enc.encode(dato) : dato;
+    trozos.push(bytes);
+    largo += bytes.length;
+  };
+  const iniciarObjeto = (n) => {
+    offsets[n] = largo;
+    agregar(`${n} 0 obj\n`);
+  };
+
+  agregar("%PDF-1.4\n");
+
+  iniciarObjeto(1);
+  agregar("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+  const kids = paginas.map((_, i) => `${3 + i * 3} 0 R`).join(" ");
+  iniciarObjeto(2);
+  agregar(`<< /Type /Pages /Kids [${kids}] /Count ${paginas.length} >>\nendobj\n`);
+
+  paginas.forEach((pg, i) => {
+    const nPagina = 3 + i * 3;
+    const nContenido = nPagina + 1;
+    const nImagen = nPagina + 2;
+    const w = Math.round(pg.w);
+    const h = Math.round(pg.h);
+
+    iniciarObjeto(nPagina);
+    agregar(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] ` +
+        `/Resources << /XObject << /Im0 ${nImagen} 0 R >> >> /Contents ${nContenido} 0 R >>\nendobj\n`
+    );
+
+    const contenido = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+    iniciarObjeto(nContenido);
+    agregar(`<< /Length ${contenido.length} >>\nstream\n${contenido}\nendstream\nendobj\n`);
+
+    iniciarObjeto(nImagen);
+    agregar(
+      `<< /Type /XObject /Subtype /Image /Width ${pg.pxW} /Height ${pg.pxH} ` +
+        `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pg.jpeg.length} >>\nstream\n`
+    );
+    agregar(pg.jpeg);
+    agregar("\nendstream\nendobj\n");
+  });
+
+  const totalObjetos = 3 + paginas.length * 3;
+  const inicioXref = largo;
+  let xref = `xref\n0 ${totalObjetos}\n0000000000 65535 f \n`;
+  for (let n = 1; n < totalObjetos; n++) {
+    xref += String(offsets[n]).padStart(10, "0") + " 00000 n \n";
+  }
+  agregar(xref);
+  agregar(
+    `trailer\n<< /Size ${totalObjetos} /Root 1 0 R >>\nstartxref\n${inicioXref}\n%%EOF\n`
+  );
+
+  const resultado = new Uint8Array(largo);
+  let pos = 0;
+  trozos.forEach((t) => {
+    resultado.set(t, pos);
+    pos += t.length;
+  });
+  return resultado;
+}
+
 export default function Home() {
   const { data: session, status } = useSession();
   const [materia, setMateria] = useState("Derecho Civil");
@@ -280,6 +494,7 @@ const [mostrarVideoIntro, setMostrarVideoIntro] = useState(false);
 const [mapa, setMapa] = useState(null);
 const [mapaVista, setMapaVista] = useState("general");
 const [zoomMapa, setZoomMapa] = useState(1);
+const [descargandoMapa, setDescargandoMapa] = useState(false);
 const recognitionRef = useRef(null);
 const textoFinalRef = useRef("");
   useEffect(() => {
@@ -479,6 +694,84 @@ try {
       setError(e.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  function listaDeMapas() {
+    return [
+      { sub: "Mapa general", nodos: mapa?.mapa_general?.nodos },
+      ...(mapa?.temas || []).map((t) => ({ sub: t.titulo, nodos: t.nodos })),
+    ];
+  }
+
+  async function descargarMapasPdf(modo) {
+    if (!mapa) return;
+    setDescargandoMapa(true);
+    setError("");
+
+    try {
+      const base = mapa.titulo || titulo || "Mapa conceptual";
+      const todos = listaDeMapas();
+      const indiceActual = mapaVista === "general" ? 0 : mapaVista + 1;
+      const lista = modo === "todos" ? todos : [todos[indiceActual]];
+
+      const paginas = [];
+      for (const m of lista) {
+        const dibujo = construirSvgMapa(m.nodos, `${base} — ${m.sub}`);
+        if (!dibujo) continue;
+
+        const { canvas, ancho, alto } = await svgACanvas(dibujo, 1.5);
+        const blob = await canvasABlob(canvas, "image/jpeg", 0.92);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+
+        paginas.push({
+          jpeg: bytes,
+          pxW: canvas.width,
+          pxH: canvas.height,
+          w: ancho,
+          h: alto,
+        });
+      }
+
+      if (!paginas.length) {
+        throw new Error("No hay mapas para descargar.");
+      }
+
+      const pdf = crearPdfDesdeJpegs(paginas);
+      const sufijo = modo === "todos" ? "" : " - " + todos[indiceActual].sub;
+
+      descargarBlob(
+        new Blob([pdf], { type: "application/pdf" }),
+        nombreArchivoSeguro(base + sufijo) + ".pdf"
+      );
+    } catch (e) {
+      setError(e.message || "No se pudo descargar el PDF.");
+    } finally {
+      setDescargandoMapa(false);
+    }
+  }
+
+  async function descargarMapaPng() {
+    if (!mapa) return;
+    setDescargandoMapa(true);
+    setError("");
+
+    try {
+      const base = mapa.titulo || titulo || "Mapa conceptual";
+      const m = listaDeMapas()[mapaVista === "general" ? 0 : mapaVista + 1];
+      const dibujo = construirSvgMapa(m.nodos, `${base} — ${m.sub}`);
+
+      if (!dibujo) {
+        throw new Error("Este mapa no tiene contenido para descargar.");
+      }
+
+      const { canvas } = await svgACanvas(dibujo, 2);
+      const blob = await canvasABlob(canvas, "image/png");
+      descargarBlob(blob, nombreArchivoSeguro(base + " - " + m.sub) + ".png");
+    } catch (e) {
+      setError(e.message || "No se pudo descargar la imagen.");
+    } finally {
+      setDescargandoMapa(false);
     }
   }
 
@@ -988,6 +1281,31 @@ async function eliminarGuardado(id) {
       <button className="secondary" onClick={() => setZoomMapa(1)}>
         Restablecer
       </button>
+    </div>
+
+    <div className="mapaToolbar">
+      <button
+        className="primary descargaBtn"
+        disabled={descargandoMapa}
+        onClick={() => descargarMapasPdf("todos")}
+      >
+        ⬇️ Descargar PDF (todos los mapas)
+      </button>
+      <button
+        className="secondary"
+        disabled={descargandoMapa}
+        onClick={() => descargarMapasPdf("actual")}
+      >
+        PDF de este mapa
+      </button>
+      <button
+        className="secondary"
+        disabled={descargandoMapa}
+        onClick={descargarMapaPng}
+      >
+        Imagen PNG
+      </button>
+      {descargandoMapa && <span>Preparando descarga...</span>}
     </div>
 
     <MapaSVG
